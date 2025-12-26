@@ -1,0 +1,97 @@
+#include "uart.h"
+#include "config.h"
+#include "gpio.h"
+#include "boards.h"
+#include "log.h"
+
+#include <stdint.h>
+#include <stdio.h>
+
+#define BRG_BAUD(freq, baud) (((freq) / (baud) / 4) - 1)
+
+/** Global variables **********************************************************/
+
+FILE *stdout = STREAM_USER;
+FILE *stdin = STREAM_USER;
+
+static uint8_t flag_init = 0;
+
+/** Function prototypes *******************************************************/
+/** Callback definitions ******************************************************/
+/** Function definitions ******************************************************/
+/** Public functions **********************************************************/
+
+err_t uart_init(uint32_t baud)
+{
+	if (flag_init) {
+		return ERR_INVALID_STATE;
+	}
+	flag_init = 1;
+
+	RPOR0 = 5;   // Assign RP0 to EUSART2 TX function
+	RPINR16 = 1; // Assign RP1 to EUSART2 RX function
+
+	// Stop TX
+	TXSTA2bits.TXEN = 0;
+
+	// Set baudrate
+	uint16_t brg = BRG_BAUD(FREQ_CPU, baud);
+	TXSTA2bits.BRGH = 1;
+	BAUDCON2bits.BRG16 = 1;
+	SPBRG2 = (brg & 0xFF);
+	SPBRGH2 = ((brg >> 8) & 0xFF);
+
+	// Configure UART
+	TXSTA2bits.SYNC = 0;
+	PIE3bits.RC2IE  = 0; // Disable receive interrupt
+	PIE3bits.TX2IE  = 0;
+	TXSTA2bits.TX9  = 0;
+	RCSTA2bits.RX9  = 0;
+
+	// Start TX
+	TXSTA2bits.TXEN = 1;
+	// Start RX
+	RCSTA2bits.CREN = 1;
+
+	// Set up TX and RX pins
+	RCSTA2bits.SPEN = 1;
+
+	return SUCCESS;
+}
+
+err_t uart_tx(uint8_t txd)
+{
+	if (!flag_init) {
+		return ERR_INVALID_STATE;
+	}
+
+	while (!TXSTA2bits.TRMT);
+	TXREG2 = txd;
+
+	return SUCCESS;
+}
+
+char uart_rx()
+{
+	if (!flag_init) {
+		return ERR_INVALID_STATE;
+	}
+
+	if (RCSTA2bits.OERR) {
+		RCSTA2bits.CREN = 0; // Is necessary? Reinicia la UART
+		RCSTA2bits.CREN = 1;
+	}
+	
+	while (!PIR3bits.RC2IF); // Hold until interrupt
+	return RCREG2; // Receive the value and send it to main function
+}
+
+void putchar(char C) __wparam
+{
+	uart_tx(C);
+}
+
+char getchar() // No sé como va esto ermano
+{
+	return uart_rx();
+}
